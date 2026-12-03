@@ -1,4 +1,4 @@
-FROM docker.io/library/php:8.5.12-apache-trixie
+FROM docker.io/library/php:8.6.0-apache-trixie
 
 RUN rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/partial && \
     apt-get -o APT::Sandbox::User=root update && \
