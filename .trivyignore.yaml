@@ -1,0 +1,12 @@
+# Scoped Trivy misconfiguration suppressions for deploy/helm/.
+misconfigurations:
+  - id: KSV-0014
+    paths:
+      - "helm/templates/deployment.yaml"
+      - "templates/deployment.yaml"
+      - "deploy/helm/templates/deployment.yaml"
+    statement: >-
+      src/entrypoint.sh writes or removes /etc/apache2/conf-enabled/oidc.conf at startup inside
+      /etc/apache2/conf-enabled/, which also contains baked-in Apache/PHP configuration symlinks
+      (e.g. docker-php.conf). Mounting an emptyDir over that directory would mask baked-in configs,
+      so readOnlyRootFilesystem remains false until the image separates runtime-generated config paths.
