@@ -1,6 +1,6 @@
 # OCI Apache Gateway
 
-A hardened, rootless-ready **Apache / PHP OIDC Gateway** container image (`ghcr.io/joeckr/apache`) based on `php:8.6.0-apache-trixie`, paired with a reusable Helm chart (`deploy/helm/`) engineered to build and run cleanly in restricted container and Kubernetes environments.
+A hardened, rootless-ready **Apache / PHP OIDC Gateway** container image (`ghcr.io/joeckr/apache`) based on `php:8.6.0-apache-trixie` (with `curl` included for debugging and probes), paired with a reference Helm chart (`deploy/helm/`) engineered to build and run cleanly in restricted container and Kubernetes environments.
 
 ---
 

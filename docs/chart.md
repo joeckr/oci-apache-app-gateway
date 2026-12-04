@@ -1,15 +1,15 @@
-# Helm Chart & Configuration
+# Reference Helm Chart & Configuration
 
-The reusable Helm chart in [`deploy/helm/`](../deploy/helm/) deploys the hardened **OCI Apache Gateway** (`ghcr.io/joeckr/apache`) to Kubernetes (and renders cleanly to Podman Play Kube) with Pod Security Standards (`restricted`) defaults and flexible secret wiring.
+The reference Helm chart in [`deploy/helm/`](../deploy/helm/) demonstrates deploying the hardened **OCI Apache Gateway** (`ghcr.io/joeckr/apache`) to Kubernetes (and renders cleanly to Podman Play Kube) with Pod Security Standards (`restricted`) defaults, HTTP `livenessProbe`/`readinessProbe` checks on `/`, and flexible secret wiring.
+
+> **Note**: This chart is maintained as a **reference chart only** — CI validates packaging via `dry-run: true` in both `test_release.yml` and `release.yml`, and does not publish the chart to GHCR.
 
 ---
 
 ## Consuming from `lab-*` Repositories
 
-Lab service repositories can consume this gateway in two ways:
-
 1. **Directly referencing the OCI image** (`ghcr.io/joeckr/apache:<version>`) in a custom workload or `compose.yml`, mounting additional Apache route/proxy snippets under `/etc/apache2/conf.d/*.conf` (included automatically via `IncludeOptional /etc/apache2/conf.d/*.conf` inside the `:8080` VirtualHost when `OIDC_ENABLED=true`).
-2. **Deploying or wrapping the reusable Helm chart** (`deploy/helm/`, chart name `apache-gateway`):
+2. **Using [`deploy/helm/`](../deploy/helm/) as a reference template** (`apache-gateway`, including configurable `app.livenessProbe` and `app.readinessProbe` on port `8080`):
    - Chart metadata (`version` and `appVersion` in [`deploy/helm/Chart.yaml`](../deploy/helm/Chart.yaml)) is automatically kept in sync with semantic releases.
    - When `app.tag` is left empty (`""`), the Deployment defaults to `.Chart.AppVersion`, keeping the container image tag aligned with the chart version.
 
