@@ -1,133 +1,129 @@
 # OCI Apache Gateway
 
-This repository builds a hardened, rootless-ready **Apache / PHP OIDC Gateway** container image (`ghcr.io/joeckr/apache`) based on `php:<version>-apache-trixie` and engineered to build and run cleanly in restricted container and Kubernetes environments.
+A hardened, rootless-ready **Apache / PHP OIDC Gateway** container image (`ghcr.io/joeckr/apache`) based on `php:8.6.0-apache-trixie` (with `curl` included for debugging and probes), paired with a reference Helm chart (`deploy/helm/`) engineered to build and run cleanly in restricted container and Kubernetes environments.
 
-## Purpose
-
-Standard `php:<version>-apache-trixie` images listen on privileged port `80` by default, do not bundle OpenID Connect (OIDC) authentication modules, and rely on Debian `apt-get` / `dpkg` operations (`seteuid` to `_apt` and `chown` on unpacked package directories) that fail in unprivileged container builders where `CAP_SETUID`, `CAP_DAC_OVERRIDE`, `CAP_CHOWN`, and `CAP_FOWNER` are dropped.
-
-This project provides:
-- Pre-installed and enabled Apache `auth_openidc` (`libapache2-mod-auth-openidc`), `rewrite`, and `apache2-utils` modules on `php:8.5-apache-trixie`.
-- Capability-free rootless image builds using `APT::Sandbox::User=root` and `Dpkg::Options::=--force-not-root` so builds succeed even when all capabilities except `NET_BIND_SERVICE` are dropped.
-- Unprivileged port configuration (`8080` for HTTP, `8443` for HTTPS) and root-group (`GID 0`) write permissions (`chgrp -R 0` and `chmod -R g+rwX`) on `/var/www/html` and `/etc/apache2/conf-enabled/`.
-- Dynamic OIDC virtual host configuration at container startup via `src/entrypoint.sh`.
+---
 
 ## Features
 
 - **OpenID Connect (OIDC) Authentication**:
-  - Dynamically generates `/etc/apache2/conf-enabled/oidc.conf` when `OIDC_ENABLED=true`.
-  - Validates required OIDC environment variables on startup and fails fast if any are missing.
-  - Configures `mod_auth_openidc` with `OIDCSessionType server-cache`, `OIDCForwardedHeaders X-Forwarded-Proto X-Forwarded-Host`, and `OIDCRemoteUserClaim preferred_username`.
-  - Automatically skips and cleans up OIDC configuration when `OIDC_ENABLED` is unset or not `"true"`.
+  - Pre-installs and enables Apache `auth_openidc` (`libapache2-mod-auth-openidc`), `rewrite`, and `apache2-utils`.
+  - Dynamically generates `/tmp/apache-oidc/oidc.conf` at startup when `OIDC_ENABLED=true` (included via `/etc/apache2/conf-enabled/oidc-include.conf`), failing fast if required variables are missing, and cleans it up when disabled.
+  - Configures `mod_auth_openidc` with `OIDCSessionType server-cache`, `OIDCForwardedHeaders X-Forwarded-Proto X-Forwarded-Host`, `OIDCRemoteUserClaim preferred_username`, and `IncludeOptional /etc/apache2/conf.d/*.conf` for modular VirtualHost extensions.
 - **Rootless & Restricted Builder Compatible**:
-  - Removes `_apt`-owned partial directories (`/var/lib/apt/lists/*`, `/var/cache/apt/archives/partial`) prior to running `apt-get`.
-  - Runs `apt-get` with `-o APT::Sandbox::User=root` and `-o Dpkg::Options::=--force-not-root` to avoid privilege-drop (`seteuid`/`setgroups`) and `chown` failures during rootless Podman/Buildah builds.
-- **Hardened Permissions & Unprivileged Ports**:
-  - Listens on port `8080` (`8443` for SSL/GnuTLS) via `src/ports.conf`.
-  - Configures group `0` (`root` group) ownership and `g+rwX` permissions on `/var/www/html` and `/etc/apache2/conf-enabled/` to support arbitrary runtime UIDs.
-- **Modular VirtualHost Extensions**:
-  - Includes `IncludeOptional /etc/apache2/conf.d/*.conf` inside the `:8080` VirtualHost when OIDC is enabled so additional routes or proxy rules can be mounted cleanly.
-
-## Repository Structure
-
-- `Dockerfile`: Builds the hardened Apache / PHP OIDC gateway image from `php:8.5-apache-trixie`.
-- `src/entrypoint.sh`: Startup script that validates OIDC environment variables, generates `/etc/apache2/conf-enabled/oidc.conf`, and launches `apache2-foreground`.
-- `src/ports.conf`: Apache port configuration listening on unprivileged ports `8080` and `8443`.
-- `src/index.html`: Default landing page served from `/var/www/html/index.html`.
-- `compose.yml`: Local Podman/Docker Compose stack for building and testing the gateway image on port `8080`.
-- `compose.upstream.yml`: Baseline Compose configuration using the unmodified upstream `php:8.5-apache-trixie` image.
-- `mise.toml`: Task runner definitions for local builds, compose workflows, linting, and Trivy security scans.
-- `.github/workflows/`: Automated CI/CD workflows for linting, security auditing, and multi-arch image releases.
-
-## Configuration & Environment Variables
-
-The gateway is configured at runtime via environment variables passed to the container:
-
-| Variable | Default | Description |
-|---|---|---|
-| `OIDC_ENABLED` | *(unset)* | Set to `"true"` to generate `/etc/apache2/conf-enabled/oidc.conf` and enforce OIDC authentication on `<Location />`. When unset or not `"true"`, OIDC configuration is skipped. |
-| `OIDC_ISSUER` | *(required when enabled)* | OIDC provider metadata URL (`OIDCProviderMetadataURL`, e.g., `https://idp.example.com/realms/main/.well-known/openid-configuration`). |
-| `OIDC_CLIENT_ID` | *(required when enabled)* | OIDC relying party client ID (`OIDCClientID`). |
-| `OIDC_CLIENT_SECRET` | *(required when enabled)* | OIDC relying party client secret (`OIDCClientSecret`). |
-| `OIDC_REDIRECT_URI` | *(required when enabled)* | Base application URL (`OIDCRedirectURI` appends `/redirect_uri`, e.g., `https://app.example.com`). |
-| `OIDC_SSL_VERIFY` | *(required when enabled)* | Controls TLS certificate validation for the OIDC provider (`OIDCSSLValidateServer`, e.g., `On` or `Off`). |
-| `OIDC_SESSION_SECRET` | *(required when enabled)* | Crypto passphrase used by `mod_auth_openidc` (`OIDCCryptoPassphrase`). |
-| `SERVER_NAME` | `local` | Apache `ServerName` directive for `<VirtualHost *:8080>`. |
-
-## Security & Hardened Image Architecture
-
-Building and running container images in restricted environments (such as rootless Podman configured with `userns = "auto"` and `default_capabilities = ["NET_BIND_SERVICE"]`, or Kubernetes clusters enforcing **Pod Security Standards**) requires eliminating privileged build and runtime assumptions:
-
-- **Capability-Free Package Installation**: Standard Debian base images pre-create `/var/lib/apt/lists/partial` and `/var/cache/apt/archives/partial` owned by `_apt:root` (`42:0`, mode `0700`), and `.deb` packages like `libapache2-mod-auth-openidc` unpack cache directories owned by `www-data`. The `Dockerfile` removes pre-existing `_apt` directories and passes `-o APT::Sandbox::User=root` and `-o Dpkg::Options::=--force-not-root` so package installation succeeds without `CAP_SETUID`, `CAP_SETGID`, `CAP_DAC_OVERRIDE`, or `CAP_CHOWN`.
-- **Group `0` Runtime Permissions**: Recreates `/var/www/html` and configures `/var/www/html` and `/etc/apache2/conf-enabled/` with `chgrp -R 0` and `chmod -R g+rwX` without relying on `chown` to non-root UIDs.
-- **Unprivileged Ports**: Reconfigures Apache to bind to port `8080` (`8443` for TLS) instead of privileged ports `80`/`443`.
-
-### Compliance Matrix
-
-| Security Dimension | Restricted Standard Requirement | Implementation in This Repo |
-|---|---|---|
-| **Build Execution** | Unprivileged / rootless builder compatible | Builds cleanly under rootless Podman/Buildah with dropped capabilities (`mise run build` / `mise run compose`) |
-| **APT / Dpkg Sandboxing** | No `CAP_SETUID` / `CAP_CHOWN` during build | `APT::Sandbox::User=root` & `Dpkg::Options::=--force-not-root` |
-| **Group Permissions** | GID `0` (`root` group) with `g+rwX` | `chgrp -R 0` & `chmod -R g+rwX` on `/var/www/html` and `/etc/apache2/conf-enabled/` |
-| **Port Binding** | Unprivileged (`> 1024`) | Listens on port `8080` (`EXPOSE 8080`) |
+  - Removes `_apt`-owned partial directories and runs `apt-get` with `-o APT::Sandbox::User=root` and `-o Dpkg::Options::=--force-not-root` so builds succeed even when capabilities are dropped.
+  - Listens on unprivileged ports `8080` (`8443` for TLS) via `src/ports.conf` with GID `0` (`g+rwX`) permissions on `/var/www/html` and `/tmp/apache-oidc`, running cleanly with `readOnlyRootFilesystem: true`.
+- **Reusable Helm Chart (`deploy/helm/`)**:
+  - Deploys `apache-gateway` with Kubernetes PSS `restricted` defaults (`runAsNonRoot: true`, `runAsUser: 1031`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`) and flexible `existingSecret` / chart-managed secret wiring.
+- **Structured Documentation (`docs/`)**:
+  - Dedicated guides for Helm chart consumption, hardened security architecture, and 3-tier validation.
+- **Environment & Tooling (`mise` & `hk`)**:
+  - `mise.toml`: Pinned tool versions (`helm`, `trivy`, `hadolint`, `shellcheck`, `betterleaks`, `addlicense`, `actionlint`, `zizmor`, `hk`, `pkl`, `tombi`, `yamllint`) and task aliases.
+  - `hk.pkl`: Git hooks and checks enforcing Conventional Commits, branch protection, secret scanning, Dockerfile/shell/Helm linting, Trivy IaC config scanning, and workflow security audits.
+- **GitHub Actions CI (`.github/workflows/`)**:
+  - Reusable workflows powered by [`joeckr/ci-templates`](https://github.com/joeckr/ci-templates) (`v1.25.0`):
+    - `lint.yml`: `actionlint`, `commitlint`, `hadolint`, and `shellcheck`.
+    - `security.yml`: `betterleaks`, `sbom`, `trivy-fs`, `trivy-config` (`deploy/`), and `zizmor`.
+    - `trivy-image.yml`: Scheduled weekly CVE scan of `ghcr.io/joeckr/apache:latest`.
+    - `release.yml` & `test_release.yml`: Automated Semantic Versioning (including Dependabot bumps), `deploy/helm/Chart.yaml` version syncing, multi-arch OCI image builds/attestations, and PR dry-run checks.
+    - `cleanup-ghcr.yml` & `dependabot-auto-merge.yml`: Scheduled GHCR untagged package cleanup and automated Dependabot PR merging.
 
 ---
 
-## Local Testing & Development
+## Documentation
 
-### 1. Build and Run with Podman Compose (`compose.yml`)
+Extended guides live under [`docs/`](docs/README.md):
 
-```sh
-# Build and start the gateway container
-mise run compose
-# or: podman compose up -d --build
+- [Helm Chart & Configuration](docs/chart.md) — Consuming the image and Helm chart from `lab-*` repos, OIDC environment variables, `existingSecret` wiring, and chart values.
+- [Security & Hardened Architecture](docs/security.md) — Capability-free rootless Dockerfile design, arbitrary UID / GID `0`, PSS `restricted` compliance matrix, and hardened Podman setup.
+- [Testing & Validation](docs/testing.md) — 3-tier validation across Compose (`compose.yml`/`compose.upstream.yml`), `podman play kube`, live Kubernetes `helm install`, and Trivy scanning.
 
-# View container logs
-mise run logs
-# or: podman compose logs -f
+---
 
-# Verify connectivity (with OIDC_ENABLED unset, returns index.html)
-curl http://localhost:8080
+## Directory Structure
 
-# Stop the stack
-mise run down
-# or: podman compose down
-```
-
-### 2. Baseline Upstream Comparison (`compose.upstream.yml`)
-
-To compare against the unmodified upstream `php:8.5-apache-trixie` image:
-
-```sh
-podman compose -f compose.upstream.yml up -d
-podman compose -f compose.upstream.yml down
-```
-
-### 3. Linting & Security Scanning
-
-```sh
-# Run pre-commit and linter checks (hadolint, shellcheck, actionlint, zizmor, etc.)
-mise run hk
-
-# Build local test image and scan with Trivy
-mise run trivy-fs
-mise run trivy-i
+```text
+.
+├── .github/
+│   ├── dependabot.yml
+│   ├── FUNDING.yml
+│   └── workflows/
+│       ├── cleanup-ghcr.yml         # Weekly GHCR untagged image cleanup
+│       ├── dependabot-auto-merge.yml
+│       ├── lint.yml                 # actionlint, commitlint, hadolint, shellcheck
+│       ├── release.yml              # Semantic release and multi-arch OCI image build
+│       ├── security.yml             # betterleaks, sbom, trivy-fs, trivy-config, zizmor
+│       ├── test_release.yml         # PR dry-run for release, Helm packaging, and OCI build
+│       └── trivy-image.yml          # Weekly CVE scan of published image
+├── deploy/
+│   └── helm/
+│       ├── Chart.yaml               # Helm chart definition (apache-gateway)
+│       ├── values.yaml              # Default configuration values
+│       ├── .helmignore              # Ignore rules for chart packaging
+│       └── templates/               # Kubernetes manifests (Deployment, Service, Secret)
+├── docs/
+│   ├── README.md                    # Documentation index
+│   ├── chart.md                     # Chart usage, OIDC env vars, and secret wiring
+│   ├── security.md                  # Rootless architecture, PSS compliance, and Podman setup
+│   └── testing.md                   # 3-tier validation and Trivy scanning guide
+├── src/
+│   ├── entrypoint.sh                # Startup OIDC config generator and Apache launcher
+│   ├── index.html                   # Default landing page (/var/www/html/index.html)
+│   └── ports.conf                   # Unprivileged Apache port config (8080 / 8443)
+├── Dockerfile                       # Hardened php:8.6.0-apache-trixie OIDC gateway image
+├── compose.yml                      # Local Compose stack building and running the gateway
+├── compose.upstream.yml             # Baseline Compose stack using upstream php:8.5-apache-trixie
+├── hk.pkl                           # hk git hooks and checks configuration
+├── mise.toml                        # Mise tools and tasks
+└── README.md
 ```
 
 ---
 
-## Mise Tasks Quick Reference
+## Quick Start & Tasks
+
+### Setup
+
+```bash
+# Install tools, git hooks, and repository settings
+mise run install
+```
+
+### Available Tasks
+
+Run tasks with `mise run <task>`:
 
 | Task | Description | Command |
 |---|---|---|
-| `install` | Install Git hooks (`pre-commit` and `commit-msg`). | `hk install --mise` |
-| `hk` (or `check`) | Run all repository pre-commit and formatting checks. | `hk check --all` |
-| `build` | Build local test container image for `linux/amd64`. | `podman buildx build --platform linux/amd64 -t ghcr.io/joeckr/oci-modified:test . --load` |
-| `compose` | Build and run the gateway image in Podman Compose. | `podman compose up -d --build` |
-| `down` | Stop and remove the Podman Compose stack. | `podman compose down` |
-| `logs` | Follow logs from the Podman Compose stack. | `podman compose logs -f` |
-| `trivy-fs` | Scan repository filesystem for security vulnerabilities. | `trivy fs .` |
-| `trivy-i` | Scan the built container image with Trivy. | `trivy image ghcr.io/joeckr/oci-modified:test` |
+| `install` | Install tools, set up git hooks, and apply GitHub repo settings | `hk install --mise` (depends on `repo-settings`) |
+| `repo-settings` | Enable delete-branch-on-merge, security alerts, and branch ruleset via `gh` | `gh repo edit ...` |
+| `hk` (or `check`) | Run all linters and hook checks | `hk check --all` |
+| `build` | Build local test container image for `linux/amd64` | `podman buildx build --platform linux/amd64 -t ghcr.io/joeckr/oci-modified:test . --load` |
+| `compose` | Build and start local container stack with Podman Compose | `podman compose up -d --build` |
+| `down` | Stop local Podman Compose stack | `podman compose down` |
+| `logs` | View Podman Compose logs | `podman compose logs -f` |
+| `play` | Render chart and test manifests locally with Podman Play Kube | `podman play kube rendered.yaml --publish-all` |
+| `play-d` | Stop and remove Podman Play Kube pods | `podman play kube rendered.yaml --down` |
+| `helm-d` | Build Helm chart dependencies | `helm dependency build deploy/helm/` |
+| `helm-l` | Lint Helm chart | `helm lint deploy/helm/` |
+| `helm-t` | Render Helm chart templates to `rendered.yaml` | `helm template test deploy/helm/ > rendered.yaml` |
+| `helm-i` | Install Helm chart to current Kubernetes cluster | `helm install test deploy/helm/` |
+| `helm-u` | Uninstall Helm chart release from cluster | `helm uninstall test` |
+| `trivy-config` | Scan `deploy/` for IaC misconfigurations | `trivy config --severity CRITICAL,HIGH --exit-code 1 deploy` |
+| `trivy-fs` | Scan repository filesystem for security vulnerabilities | `trivy fs .` |
+| `trivy-i` | Build and scan the container image with Trivy | `trivy image ghcr.io/joeckr/oci-modified:test` |
+
+---
+
+## Conventional Commits & Releases
+
+Commits must follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:
+- `feat: add new feature` -> Triggers a **minor** release (e.g., `v0.4.0` -> `v0.5.0`).
+- `fix: resolve issue` -> Triggers a **patch** release (e.g., `v0.4.0` -> `v0.4.1`).
+- `feat!: breaking change` -> Triggers a **major** release.
+- `chore:`, `docs:`, `ci:`, `test:`, `refactor:` -> Maintenance changes (no release bump).
+
+Upon merging to `main`, the `release.yml` workflow automatically computes the next version, updates `version` and `appVersion` in `deploy/helm/Chart.yaml`, creates a Git tag, publishes a GitHub Release, and builds and pushes the signed multi-arch `ghcr.io/joeckr/apache` OCI image.
 
 ## Support
 
@@ -137,4 +133,4 @@ If you find this project useful, consider supporting my work on [Ko-fi](https://
 
 ## License
 
-Please refer to the [LICENSE](LICENSE) file for details.
+Licensed under the Apache License, Version 2.0. Please refer to the [LICENSE](LICENSE) file for details. This license applies to the repository files (Dockerfiles, scripts, configurations, and Helm charts); upstream software packaged inside the container image retains its respective license (documented in the published SBOM).
