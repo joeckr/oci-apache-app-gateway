@@ -1,7 +1,10 @@
 #!/bin/bash
 set -e
 
-OIDC_CONF="/etc/apache2/conf-enabled/oidc.conf"
+OIDC_DIR="/tmp/apache-oidc"
+OIDC_CONF="${OIDC_DIR}/oidc.conf"
+
+mkdir -p "$OIDC_DIR"
 
 if [ "$OIDC_ENABLED" == "true" ]; then
     echo "OIDC is enabled. Generating Apache config..."
@@ -35,7 +38,7 @@ OIDCClientSecret ${OIDC_CLIENT_SECRET}
 OIDCRedirectURI ${OIDC_REDIRECT_URI}/redirect_uri
 OIDCSSLValidateServer ${OIDC_SSL_VERIFY}
 OIDCCryptoPassphrase ${OIDC_SESSION_SECRET}
-OIDCForwardedHeaders X-Forwarded-Proto X-Forwarded-Host
+OIDCXForwardedHeaders X-Forwarded-Proto X-Forwarded-Host
 OIDCSessionType server-cache
 
 <VirtualHost *:8080>

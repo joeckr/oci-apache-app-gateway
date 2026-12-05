@@ -13,14 +13,12 @@ RUN a2enmod rewrite && \
 COPY ./src/ports.conf /etc/apache2/ports.conf
 
 RUN rm -rf /var/www/html && \
-    mkdir -p /var/www/html && \
-    chgrp -R 0 /var/www/html && \
-    chmod -R g+rwX /var/www/html
+    mkdir -p /var/www/html /tmp/apache-oidc && \
+    printf 'IncludeOptional /tmp/apache-oidc/*.conf\n' > /etc/apache2/conf-enabled/oidc-include.conf && \
+    chgrp -R 0 /var/www/html /tmp/apache-oidc && \
+    chmod -R g+rwX /var/www/html /tmp/apache-oidc
 
 COPY ./src/index.html /var/www/html/index.html
-
-RUN chgrp -R 0 /etc/apache2/conf-enabled/ && \
-    chmod -R g+rwX /etc/apache2/conf-enabled/
 
 EXPOSE 8080
 

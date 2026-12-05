@@ -8,11 +8,11 @@ A hardened, rootless-ready **Apache / PHP OIDC Gateway** container image (`ghcr.
 
 - **OpenID Connect (OIDC) Authentication**:
   - Pre-installs and enables Apache `auth_openidc` (`libapache2-mod-auth-openidc`), `rewrite`, and `apache2-utils`.
-  - Dynamically generates `/etc/apache2/conf-enabled/oidc.conf` at startup when `OIDC_ENABLED=true`, failing fast if required variables are missing, and cleans it up when disabled.
+  - Dynamically generates `/tmp/apache-oidc/oidc.conf` at startup when `OIDC_ENABLED=true` (included via `/etc/apache2/conf-enabled/oidc-include.conf`), failing fast if required variables are missing, and cleans it up when disabled.
   - Configures `mod_auth_openidc` with `OIDCSessionType server-cache`, `OIDCForwardedHeaders X-Forwarded-Proto X-Forwarded-Host`, `OIDCRemoteUserClaim preferred_username`, and `IncludeOptional /etc/apache2/conf.d/*.conf` for modular VirtualHost extensions.
 - **Rootless & Restricted Builder Compatible**:
   - Removes `_apt`-owned partial directories and runs `apt-get` with `-o APT::Sandbox::User=root` and `-o Dpkg::Options::=--force-not-root` so builds succeed even when capabilities are dropped.
-  - Listens on unprivileged ports `8080` (`8443` for TLS) via `src/ports.conf` with GID `0` (`g+rwX`) permissions on `/var/www/html` and `/etc/apache2/conf-enabled/`.
+  - Listens on unprivileged ports `8080` (`8443` for TLS) via `src/ports.conf` with GID `0` (`g+rwX`) permissions on `/var/www/html` and `/tmp/apache-oidc`, running cleanly with `readOnlyRootFilesystem: true`.
 - **Reusable Helm Chart (`deploy/helm/`)**:
   - Deploys `apache-gateway` with Kubernetes PSS `restricted` defaults (`runAsNonRoot: true`, `runAsUser: 1031`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`) and flexible `existingSecret` / chart-managed secret wiring.
 - **Structured Documentation (`docs/`)**:
@@ -75,8 +75,6 @@ Extended guides live under [`docs/`](docs/README.md):
 ├── compose.upstream.yml             # Baseline Compose stack using upstream php:8.5-apache-trixie
 ├── hk.pkl                           # hk git hooks and checks configuration
 ├── mise.toml                        # Mise tools and tasks
-├── trivy.yaml                       # Trivy config loading .trivyignore.yaml
-├── .trivyignore.yaml                # Scoped KSV-0014 suppression for templates/deployment.yaml
 └── README.md
 ```
 

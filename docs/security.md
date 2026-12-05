@@ -11,7 +11,7 @@ Standard `php:<version>-apache-trixie` images listen on privileged port `80` by 
 The [`Dockerfile`](../Dockerfile) (based on `docker.io/library/php:8.6.0-apache-trixie`) addresses each constraint:
 
 - **Capability-Free Package Installation**: Standard Debian base images pre-create `/var/lib/apt/lists/partial` and `/var/cache/apt/archives/partial` owned by `_apt:root` (`42:0`, mode `0700`), and `.deb` packages like `libapache2-mod-auth-openidc` unpack cache directories owned by `www-data`. The `Dockerfile` removes pre-existing `_apt` partial directories and passes `-o APT::Sandbox::User=root` and `-o Dpkg::Options::=--force-not-root` so `apt-get` and `dpkg` succeed without `CAP_SETUID`, `CAP_SETGID`, `CAP_DAC_OVERRIDE`, or `CAP_CHOWN`.
-- **Arbitrary UID / Group `0` Permissions**: Recreates `/var/www/html` and sets `chgrp -R 0` and `chmod -R g+rwX` on `/var/www/html` and `/etc/apache2/conf-enabled/` without relying on `chown` to non-root UIDs, allowing any dynamic non-root UID in GID `0` to read and write runtime files.
+- **Arbitrary UID / Group `0` Permissions**: Recreates `/var/www/html` and `/tmp/apache-oidc` and sets `chgrp -R 0` and `chmod -R g+rwX` without relying on `chown` to non-root UIDs, allowing any dynamic non-root UID in GID `0` to read and write runtime files.
 - **Unprivileged Ports**: Replaces `/etc/apache2/ports.conf` with [`src/ports.conf`](../src/ports.conf) so Apache binds to port `8080` (`8443` for SSL/GnuTLS) instead of privileged ports `80`/`443`.
 
 ---
@@ -25,7 +25,7 @@ The Helm chart in [`deploy/helm/`](../deploy/helm/) enforces hardened pod defaul
 - **No Privilege Escalation**: `securityContext.allowPrivilegeEscalation: false`.
 - **RuntimeDefault Seccomp**: `podSecurityContext.seccompProfile.type: RuntimeDefault`.
 - **Credential Protection**: `automountServiceAccountToken: false` on the pod spec.
-- **Read-Only Root Filesystem (`KSV-0014`)**: `securityContext.readOnlyRootFilesystem` is intentionally kept `false` and scoped in [`.trivyignore.yaml`](../.trivyignore.yaml) (loaded via [`trivy.yaml`](../trivy.yaml)) to `templates/deployment.yaml`. `src/entrypoint.sh` writes or removes `/etc/apache2/conf-enabled/oidc.conf` at container startup inside `/etc/apache2/conf-enabled/`, which also contains baked-in Apache/PHP configuration symlinks (such as `docker-php.conf`). Mounting an `emptyDir` over `/etc/apache2/conf-enabled/` would mask those baked-in configurations.
+- **Read-Only Root Filesystem (`KSV-0014`)**: `securityContext.readOnlyRootFilesystem` is set to `true`. `src/entrypoint.sh` writes or removes `/tmp/apache-oidc/oidc.conf` (loaded via static `/etc/apache2/conf-enabled/oidc-include.conf`), and the Helm chart mounts `emptyDir` volumes at `/tmp`, `/var/run/apache2`, and `/var/lock/apache2`.
 
 ### Compliance Matrix
 
@@ -34,13 +34,13 @@ The Helm chart in [`deploy/helm/`](../deploy/helm/) enforces hardened pod defaul
 | **Build Execution** | Unprivileged / rootless builder compatible | Builds cleanly under rootless Podman/Buildah with dropped capabilities (`mise run build` / `mise run compose`) |
 | **APT / Dpkg Sandboxing** | No `CAP_SETUID` / `CAP_CHOWN` during build | `APT::Sandbox::User=root` & `Dpkg::Options::=--force-not-root` |
 | **Workload Execution** | Non-root UID (`runAsNonRoot: true`) | `runAsNonRoot: true`, `runAsUser: 1031`, `fsGroup: 1031` in `deploy/helm/values.yaml` |
-| **Group Permissions** | GID `0` (`root` group) with `g+rwX` | `chgrp -R 0` & `chmod -R g+rwX` on `/var/www/html` and `/etc/apache2/conf-enabled/` |
+| **Group Permissions** | GID `0` (`root` group) with `g+rwX` | `chgrp -R 0` & `chmod -R g+rwX` on `/var/www/html` and `/tmp/apache-oidc` |
 | **Capabilities** | Must drop `ALL` capabilities | `capabilities.drop: ["ALL"]` in `deploy/helm/` |
 | **Privilege Escalation** | Prohibited (`allowPrivilegeEscalation: false`) | Configured in Helm `securityContext` |
 | **Seccomp Profile** | `RuntimeDefault` or `Localhost` | `seccompProfile: { type: RuntimeDefault }` |
 | **Service Account Token** | Disabled unless required | `automountServiceAccountToken: false` in pod spec |
 | **Port Binding** | Unprivileged (`> 1024`) | Listens on port `8080` (`EXPOSE 8080`, `8443` for TLS) |
-| **Root Filesystem** | Scoped exception (`KSV-0014`) | `readOnlyRootFilesystem: false` (documented in `.trivyignore.yaml` because `entrypoint.sh` writes `oidc.conf` into `/etc/apache2/conf-enabled/`) |
+| **Root Filesystem** | Read-only (`KSV-0014`) | `readOnlyRootFilesystem: true` with `emptyDir` mounts on `/tmp`, `/var/run/apache2`, and `/var/lock/apache2` |
 
 ---
 

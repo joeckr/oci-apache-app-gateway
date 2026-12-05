@@ -26,7 +26,7 @@ The gateway is configured at runtime via environment variables passed through `a
 
 | Variable | Default | Description |
 |---|---|---|
-| `OIDC_ENABLED` | *(unset)* | Set to `"true"` to generate `/etc/apache2/conf-enabled/oidc.conf` and enforce OIDC authentication on `<Location />`. When unset or not `"true"`, `src/entrypoint.sh` skips OIDC and removes any stale `oidc.conf`. |
+| `OIDC_ENABLED` | *(unset)* | Set to `"true"` to generate `/tmp/apache-oidc/oidc.conf` and enforce OIDC authentication on `<Location />`. When unset or not `"true"`, `src/entrypoint.sh` skips OIDC and removes any stale `oidc.conf`. |
 | `OIDC_ISSUER` | *(required when enabled)* | OIDC provider metadata URL (`OIDCProviderMetadataURL`, e.g., `https://idp.example.com/realms/main/.well-known/openid-configuration`). |
 | `OIDC_CLIENT_ID` | *(required when enabled)* | OIDC relying party client ID (`OIDCClientID`). |
 | `OIDC_CLIENT_SECRET` | *(required when enabled)* | OIDC relying party client secret (`OIDCClientSecret`). |
@@ -35,7 +35,7 @@ The gateway is configured at runtime via environment variables passed through `a
 | `OIDC_SESSION_SECRET` | *(required when enabled)* | Crypto passphrase used by `mod_auth_openidc` (`OIDCCryptoPassphrase`). |
 | `SERVER_NAME` | `local` | Apache `ServerName` directive for `<VirtualHost *:8080>`. |
 
-When `OIDC_ENABLED=true`, `src/entrypoint.sh` validates all required variables at startup (failing fast if any are missing) and generates `/etc/apache2/conf-enabled/oidc.conf` with:
+When `OIDC_ENABLED=true`, `src/entrypoint.sh` validates all required variables at startup (failing fast if any are missing) and generates `/tmp/apache-oidc/oidc.conf` (included via `/etc/apache2/conf-enabled/oidc-include.conf`) with:
 - `OIDCSessionType server-cache`
 - `OIDCForwardedHeaders X-Forwarded-Proto X-Forwarded-Host`
 - `OIDCRemoteUserClaim preferred_username`
@@ -88,7 +88,7 @@ See [`deploy/helm/values.yaml`](../deploy/helm/values.yaml) for the complete def
 | `app.env` | `[{ name: SERVER_NAME, value: "local" }]` | Non-sensitive container environment variables. |
 | `app.resources.limits` | `cpu: 250m`, `memory: 256Mi` | Container CPU and memory limits. |
 | `app.podSecurityContext` | `runAsNonRoot: true`, `runAsUser: 1031`, `fsGroup: 1031`, `seccompProfile: RuntimeDefault` | Pod-level PSS `restricted` security context. |
-| `app.securityContext` | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: false`, `capabilities.drop: [ALL]` | Container-level security context (see [Security](security.md) for `readOnlyRootFilesystem` rationale). |
+| `app.securityContext` | `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: [ALL]` | Container-level security context (`emptyDir` mounts provided for `/tmp`, `/var/run/apache2`, and `/var/lock/apache2`). |
 | `app.podAnnotations` | `{}` | Optional additional pod template annotations. |
 | `app.tolerations` | `control-plane` & `master` `NoSchedule` | Default single-node / lab cluster tolerations. |
 | `service.name` | `apache-gateway` | Kubernetes `Service` name. |
